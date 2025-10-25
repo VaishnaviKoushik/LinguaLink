@@ -1,0 +1,288 @@
+"use client";
+
+import React, { useState, useEffect, useRef } from 'react';
+import { signInAnonymously } from 'firebase/auth';
+import { collection, doc, query, orderBy, onSnapshot, addDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { auth, db } from '@/lib/firebase';
+import { translateMessageWithContext, type TranslateMessageWithContextOutput } from '@/ai/flows/translate-message-with-context';
+import { readAloud } from '@/ai/flows/read-aloud-translation';
+import { useToast } from "@/hooks/use-toast";
+import { generateChatId, getUserColor } from '@/lib/utils';
+import { LANGUAGES, CONTEXTS } from '@/lib/constants';
+import ChatHeader from './chat-header';
+import ChatControls from './chat-controls';
+import ChatMessage from './chat-message';
+import ChatMessageInput from './chat-message-input';
+import { LoaderCircle, MessagesSquare } from 'lucide-react';
+
+export type MessageEntry = {
+  id: string;
+  sourceText: string;
+  targetText: string;
+  sourceLang: string;
+  targetLang: string;
+  userId: string;
+  timestamp: any;
+};
+
+export default function ChatArea() {
+  const { toast } = useToast();
+  
+  const [userId, setUserId] = useState<string | null>(null);
+  const [isAuthReady, setIsAuthReady] = useState(false);
+  
+  const [messages, setMessages] = useState<MessageEntry[]>([]);
+  const [currentChatId, setCurrentChatId] = useState(generateChatId);
+  const [chatIdInput, setChatIdInput] = useState('');
+  
+  const [sourceLang, setSourceLang] = useState('en');
+  const [targetLang, setTargetLang] = useState('es');
+  const [context, setContext] = useState('general');
+  const [input, setInput] = useState('');
+  
+  const [isLoading, setIsLoading] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState<string | null>(null);
+
+  const conversationEndRef = useRef<HTMLDivElement>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    if (!auth) {
+      console.warn("Firebase is not configured. Chat history will not be saved.");
+      toast({
+        title: "Offline Mode",
+        description: "Firebase is not configured. Your chat will not be saved.",
+        variant: "destructive"
+      });
+      setIsAuthReady(true);
+      setUserId('local-user-' + Math.random().toString(36).substring(2, 8));
+      return;
+    }
+
+    const unsubscribe = auth.onAuthStateChanged(async (user) => {
+      if (user) {
+        setUserId(user.uid);
+      } else {
+        try {
+          const userCredential = await signInAnonymously(auth);
+          setUserId(userCredential.user.uid);
+        } catch (error) {
+          console.error("Anonymous sign-in failed:", error);
+          toast({
+            title: "Authentication Failed",
+            description: "Could not sign in. Chat history will be disabled.",
+            variant: "destructive",
+          });
+        }
+      }
+      setIsAuthReady(true);
+    });
+
+    return () => unsubscribe();
+  }, [toast]);
+
+  useEffect(() => {
+    if (!db || !isAuthReady || !currentChatId) return;
+
+    const conversationDocRef = doc(db, `conversations/${currentChatId}`);
+    setDoc(conversationDocRef, { 
+      chatId: currentChatId, 
+      createdAt: serverTimestamp(),
+      sourceLang,
+      targetLang,
+      context,
+    }, { merge: true }).catch(err => console.error("Failed to set conversation doc:", err));
+
+    const messagesCollection = collection(db, `conversations/${currentChatId}/messages`);
+    const q = query(messagesCollection, orderBy('timestamp', 'asc'));
+
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const newMessages = snapshot.docs.map(d => ({ 
+        id: d.id, 
+        ...d.data() 
+      } as MessageEntry));
+      setMessages(newMessages);
+    }, (error) => {
+      console.error("Firestore onSnapshot error:", error);
+      toast({
+        title: "Connection Error",
+        description: "Could not fetch messages. Please check your connection.",
+        variant: "destructive",
+      });
+    });
+
+    return () => unsubscribe();
+  }, [db, isAuthReady, currentChatId, sourceLang, targetLang, context, toast]);
+
+  useEffect(() => {
+    conversationEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
+  
+  const handleTranslate = async () => {
+    const trimmedInput = input.trim();
+    if (!trimmedInput || isLoading || !userId) return;
+
+    setIsLoading(true);
+    setInput('');
+
+    try {
+      const userColor = getUserColor(userId);
+      const result: TranslateMessageWithContextOutput = await translateMessageWithContext({
+        text: trimmedInput,
+        sourceLang,
+        targetLang,
+        context,
+        userId,
+        userColor,
+      });
+
+      if (db) {
+        const messagesCollection = collection(db, `conversations/${currentChatId}/messages`);
+        await addDoc(messagesCollection, {
+          ...result,
+          timestamp: serverTimestamp(),
+          sourceLang,
+          targetLang,
+          userId,
+        });
+      } else {
+        // Handle local/offline mode
+        const localMessage: MessageEntry = {
+          id: new Date().toISOString(),
+          ...result,
+          timestamp: new Date(),
+          sourceLang,
+          targetLang,
+          userId,
+        };
+        setMessages(prev => [...prev, localMessage]);
+      }
+    } catch (error) {
+      console.error("Error during translation:", error);
+      toast({
+        title: "Translation Error",
+        description: "An error occurred during translation. Please try again.",
+        variant: "destructive",
+      });
+      setInput(trimmedInput);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleReadAloud = async (textToSpeak: string, messageId: string) => {
+    if (isSpeaking) {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.currentTime = 0;
+      }
+      setIsSpeaking(null);
+      return;
+    }
+    
+    setIsSpeaking(messageId);
+
+    try {
+      const { media } = await readAloud(textToSpeak);
+      if (media) {
+        audioRef.current = new Audio(media);
+        audioRef.current.onended = () => setIsSpeaking(null);
+        audioRef.current.play();
+      } else {
+        throw new Error("TTS API returned no audio data.");
+      }
+    } catch (error) {
+        console.error("Error during TTS API call:", error);
+        toast({
+          title: "Audio Error",
+          description: "Could not play audio. Please try again.",
+          variant: "destructive",
+        });
+        setIsSpeaking(null);
+    }
+  };
+
+  const handleLanguageSwap = () => {
+    setSourceLang(targetLang);
+    setTargetLang(sourceLang);
+  };
+
+  const handleLoadConversation = () => {
+    const trimmedId = chatIdInput.trim().toUpperCase();
+    if (trimmedId && trimmedId.length === 8 && trimmedId !== currentChatId) {
+      setCurrentChatId(trimmedId);
+      setMessages([]);
+      setChatIdInput('');
+    } else if (trimmedId.length !== 8) {
+        toast({
+            title: "Invalid ID",
+            description: "Conversation ID must be 8 characters long.",
+            variant: "destructive"
+        });
+    }
+  };
+  
+  const sourceLangConfig = LANGUAGES.find(l => l.code === sourceLang);
+  const targetLangConfig = LANGUAGES.find(l => l.code === targetLang);
+  const contextConfig = CONTEXTS.find(c => c.code === context);
+
+  return (
+    <div className="w-full max-w-4xl bg-card rounded-2xl shadow-2xl shadow-primary/10 border overflow-hidden flex flex-col h-[calc(100vh-2rem)]">
+      <ChatHeader />
+      <ChatControls 
+        context={context}
+        setContext={setContext}
+        sourceLang={sourceLang}
+        setSourceLang={setSourceLang}
+        targetLang={targetLang}
+        setTargetLang={setTargetLang}
+        isLoading={isLoading}
+        handleLanguageSwap={handleLanguageSwap}
+        currentChatId={currentChatId}
+        chatIdInput={chatIdInput}
+        setChatIdInput={setChatIdInput}
+        handleLoadConversation={handleLoadConversation}
+        isAuthReady={isAuthReady}
+      />
+
+      <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-8 custom-scrollbar">
+        {!isAuthReady ? (
+          <div className="flex flex-col items-center justify-center h-full text-center p-8 text-muted-foreground">
+            <LoaderCircle className="animate-spin h-8 w-8 mb-4" />
+            <p className="font-medium">Loading services...</p>
+            <p className="text-sm">Please wait while we connect.</p>
+          </div>
+        ) : messages.length === 0 ? (
+          <div className="flex flex-col items-center justify-center h-full text-center p-8 text-muted-foreground">
+            <MessagesSquare className="w-12 h-12 mb-4" />
+            <p className="text-lg font-medium">Start the Conversation</p>
+            <p className="text-sm max-w-sm">
+              Type a message below to begin translating, or join an existing chat using an 8-character ID.
+            </p>
+          </div>
+        ) : (
+          messages.map((entry) => (
+            <ChatMessage
+              key={entry.id}
+              entry={entry}
+              onReadAloud={handleReadAloud}
+              isSpeaking={isSpeaking === entry.id}
+              currentUserId={userId}
+            />
+          ))
+        )}
+        <div ref={conversationEndRef} />
+      </div>
+
+      <ChatMessageInput 
+        input={input}
+        setInput={setInput}
+        handleTranslate={handleTranslate}
+        isLoading={isLoading}
+        isAuthReady={isAuthReady}
+        sourceLangName={sourceLangConfig?.name || sourceLang}
+        contextName={contextConfig?.name || context}
+      />
+    </div>
+  );
+}
