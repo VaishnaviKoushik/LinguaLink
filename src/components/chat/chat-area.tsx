@@ -55,14 +55,23 @@ export default function ChatArea() {
   
   const debouncedInput = useDebounce(input, 500);
 
-  useEffect(() => {
+  const handlePopState = useCallback(() => {
     const urlChatId = new URLSearchParams(window.location.search).get('chatId');
     if (urlChatId) {
-      setCurrentChatId(urlChatId);
-    } else if (typeof window !== 'undefined' && !currentChatId) {
-        handleNewConversation(false); // Don't replace state on initial load
+      if (urlChatId !== currentChatId) {
+        setCurrentChatId(urlChatId);
+        setMessages([]); // Clear messages when chat ID changes
+      }
+    } else if (!urlChatId && !currentChatId) {
+      handleNewConversation(false);
     }
-  }, []);
+  }, [currentChatId]);
+
+  useEffect(() => {
+    window.addEventListener('popstate', handlePopState);
+    handlePopState(); // Initial check on mount
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [handlePopState]);
 
   const storeConversationForUser = useCallback(async (uid: string, chatId: string) => {
     if (!db || !uid || !chatId) return;
@@ -86,7 +95,9 @@ export default function ChatArea() {
         variant: "destructive"
       });
       setIsAuthReady(true);
-      setUserId('local-user-' + Math.random().toString(36).substring(2, 8));
+      if (!userId) {
+        setUserId('local-user-' + Math.random().toString(36).substring(2, 8));
+      }
       return;
     }
 
@@ -113,7 +124,7 @@ export default function ChatArea() {
     });
 
     return () => unsubscribe();
-  }, [toast, currentChatId, storeConversationForUser]);
+  }, [toast, currentChatId, storeConversationForUser, auth, userId]);
 
 
   useEffect(() => {
@@ -156,16 +167,14 @@ export default function ChatArea() {
     const conversationDocRef = doc(db, `conversations/${currentChatId}`);
     const settings = { sourceLang, targetLang, context };
     
+    // Check if doc exists to avoid creating a doc on every language change before a message is sent
     getDoc(conversationDocRef).then(docSnap => {
-      if (!docSnap.exists() || 
-          docSnap.data().sourceLang !== sourceLang ||
-          docSnap.data().targetLang !== targetLang ||
-          docSnap.data().context !== context) {
-            setDoc(conversationDocRef, {
-              chatId: currentChatId,
-              createdAt: serverTimestamp(),
-              ...settings,
-            }, { merge: true }).catch(err => console.error("Failed to set conversation doc:", err));
+      // We only update the doc if it exists, otherwise it will be created on first message.
+      if (docSnap.exists()) {
+          const data = docSnap.data();
+          if(data.sourceLang !== sourceLang || data.targetLang !== targetLang || data.context !== context){
+              updateDoc(conversationDocRef, settings).catch(err => console.error("Failed to update conversation settings:", err));
+          }
       }
     });
 
@@ -223,8 +232,23 @@ export default function ChatArea() {
 
       if (db && currentChatId) {
         const batch = writeBatch(db);
+        
+        const conversationRef = doc(db, `conversations/${currentChatId}`);
+        const conversationSnap = await getDoc(conversationRef);
+        
+        if (!conversationSnap.exists()) {
+          batch.set(conversationRef, {
+            chatId: currentChatId,
+            createdAt: serverTimestamp(),
+            sourceLang,
+            targetLang,
+            context,
+          }, { merge: true });
+        }
+        
         const messagesCollectionRef = collection(db, `conversations/${currentChatId}/messages`);
-        batch.add(messagesCollectionRef, {
+        const newMessageRef = doc(messagesCollectionRef); // Create a new doc ref to get ID
+        batch.set(newMessageRef, {
           ...result,
           timestamp: serverTimestamp(),
           sourceLang,
@@ -232,11 +256,10 @@ export default function ChatArea() {
           userId,
         });
 
-        const conversationRef = doc(db, `conversations/${currentChatId}`);
         batch.update(conversationRef, { lastMessage: serverTimestamp() });
         
         const userConversationRef = doc(db, `users/${userId}/conversations/${currentChatId}`);
-        batch.update(userConversationRef, { lastAccessed: serverTimestamp() });
+        batch.set(userConversationRef, { lastAccessed: serverTimestamp(), id: currentChatId }, { merge: true });
         
         await batch.commit();
 
@@ -330,10 +353,10 @@ export default function ChatArea() {
     if (trimmedId && trimmedId.length === 8 && trimmedId !== currentChatId) {
       const newUrl = `${window.location.pathname}?chatId=${trimmedId}`;
       window.history.pushState({ path: newUrl }, '', newUrl);
-      setCurrentChatId(trimmedId);
-      setMessages([]);
+      // Let the popstate event handler handle the state update
+      const popStateEvent = new PopStateEvent('popstate');
+      window.dispatchEvent(popStateEvent);
       setChatIdInput('');
-      if(userId) storeConversationForUser(userId, trimmedId);
     } else if (trimmedId.length !== 8) {
         toast({
             title: "Invalid ID",
@@ -349,14 +372,18 @@ export default function ChatArea() {
 
   const handleNewConversation = (replaceState = true) => {
     const newChatId = generateChatId();
-    if(replaceState) {
-      const newUrl = `${window.location.pathname}?chatId=${newChatId}`;
-      window.history.pushState({ path: newUrl }, '', newUrl);
+    const newUrl = `${window.location.pathname}?chatId=${newChatId}`;
+    
+    if (replaceState) {
+        window.history.pushState({ path: newUrl }, '', newUrl);
+    } else {
+        window.history.replaceState({ path: newUrl }, '', newUrl);
     }
-    setCurrentChatId(newChatId);
-    setMessages([]);
+    
+    const popStateEvent = new PopStateEvent('popstate');
+    window.dispatchEvent(popStateEvent);
+
     setChatIdInput('');
-    if(userId) storeConversationForUser(userId, newChatId);
   };
 
   const handleExportTranscript = () => {
@@ -484,5 +511,3 @@ export default function ChatArea() {
     </div>
   );
 }
-
-    
