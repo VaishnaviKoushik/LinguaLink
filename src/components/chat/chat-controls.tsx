@@ -5,7 +5,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Languages, LoaderCircle, PlusCircle } from 'lucide-react';
+import { Languages, LoaderCircle, PlusCircle, Download } from 'lucide-react';
 import { LANGUAGES, CONTEXTS } from '@/lib/constants';
 
 type ChatControlsProps = {
@@ -20,6 +20,7 @@ type ChatControlsProps = {
   setChatIdInput: (value: string) => void;
   handleLoadConversation: () => void;
   handleNewConversation: () => void;
+  handleExportTranscript: () => void;
   isAuthReady: boolean;
   isDetectingLang: boolean;
 };
@@ -27,7 +28,8 @@ type ChatControlsProps = {
 export default function ChatControls({
   context, setContext, sourceLang, targetLang, setTargetLang,
   isLoading, currentChatId, chatIdInput, setChatIdInput,
-  handleLoadConversation, handleNewConversation, isAuthReady, isDetectingLang
+  handleLoadConversation, handleNewConversation, handleExportTranscript,
+  isAuthReady, isDetectingLang
 }: ChatControlsProps) {
 
   const sourceLangName = LANGUAGES.find(l => l.code === sourceLang)?.name || 'Auto-detect';
@@ -115,6 +117,14 @@ export default function ChatControls({
           >
             <PlusCircle className="mr-2 h-4 w-4" />
             New
+          </Button>
+          <Button
+            onClick={handleExportTranscript}
+            disabled={!isAuthReady}
+            variant="outline"
+          >
+            <Download className="mr-2 h-4 w-4" />
+            Export
           </Button>
         </div>
       </div>

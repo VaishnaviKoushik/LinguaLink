@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { signInAnonymously } from 'firebase/auth';
-import { collection, doc, query, orderBy, onSnapshot, addDoc, serverTimestamp, setDoc, getDoc } from 'firebase/firestore';
+import { collection, doc, query, orderBy, onSnapshot, addDoc, serverTimestamp, setDoc, getDoc, Timestamp } from 'firebase/firestore';
 import { auth, db } from '@/lib/firebase';
 import { translateMessageWithContext, type TranslateMessageWithContextOutput } from '@/ai/flows/translate-message-with-context';
 import { readAloud } from '@/ai/flows/read-aloud-translation';
@@ -16,6 +16,7 @@ import ChatMessage from './chat-message';
 import ChatMessageInput from './chat-message-input';
 import { LoaderCircle, MessagesSquare } from 'lucide-react';
 import { useDebounce } from '@/hooks/use-debounce';
+import { format } from 'date-fns';
 
 export type MessageEntry = {
   id: string;
@@ -275,6 +276,62 @@ export default function ChatArea() {
     setMessages([]);
     setChatIdInput('');
   };
+
+  const handleExportTranscript = () => {
+    if (messages.length === 0) {
+      toast({ title: "Cannot Export", description: "There are no messages to export." });
+      return;
+    }
+
+    const sourceLangConfig = LANGUAGES.find(l => l.code === sourceLang);
+    const targetLangConfig = LANGUAGES.find(l => l.code === targetLang);
+    const contextConfig = CONTEXTS.find(c => c.code === context);
+
+    let markdownContent = `
+# LinguaLink Conversation Transcript
+
+**Conversation ID:** \`${currentChatId}\`
+**Date:** ${format(new Date(), 'yyyy-MM-dd HH:mm:ss')}
+**Context:** ${contextConfig?.name || 'N/A'}
+**Languages:** ${sourceLangConfig?.name || 'N/A'} -> ${targetLangConfig?.name || 'N/A'}
+
+---
+`;
+
+    messages.forEach(msg => {
+      const timestamp = msg.timestamp instanceof Timestamp 
+        ? msg.timestamp.toDate() 
+        : (msg.timestamp ? new Date(msg.timestamp) : new Date());
+      const formattedTime = format(timestamp, 'HH:mm:ss');
+      const userIdentifier = `User (${msg.userId.substring(0, 6)}...)`;
+      const sourceLangName = LANGUAGES.find(l => l.code === msg.sourceLang)?.name || msg.sourceLang;
+      const targetLangName = LANGUAGES.find(l => l.code === msg.targetLang)?.name || msg.targetLang;
+
+      markdownContent += `
+**[${formattedTime}] ${userIdentifier}**
+
+*   **${sourceLangName} (Original):**
+    > ${msg.sourceText.replace(/\n/g, '\n> ')}
+
+*   **${targetLangName} (Translated):**
+    > ${msg.targetText.replace(/\n/g, '\n> ')}
+
+---
+`;
+    });
+
+    const blob = new Blob([markdownContent], { type: 'text/markdown;charset=utf-8;' });
+    const link = document.createElement("a");
+    const url = URL.createObjectURL(blob);
+    link.setAttribute("href", url);
+    link.setAttribute("download", `LinguaLink-Transcript-${currentChatId}.md`);
+    link.style.visibility = 'hidden';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+
+    toast({ title: "Export Successful", description: "Your transcript has been downloaded." });
+  };
   
   const sourceLangConfig = LANGUAGES.find(l => l.code === sourceLang);
   const targetLangConfig = LANGUAGES.find(l => l.code === targetLang);
@@ -295,6 +352,7 @@ export default function ChatArea() {
         setChatIdInput={setChatIdInput}
         handleLoadConversation={handleLoadConversation}
         handleNewConversation={handleNewConversation}
+        handleExportTranscript={handleExportTranscript}
         isAuthReady={isAuthReady}
         isDetectingLang={isDetectingLang}
       />
