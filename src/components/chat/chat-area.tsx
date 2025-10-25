@@ -34,7 +34,7 @@ export default function ChatArea() {
   const [isAuthReady, setIsAuthReady] = useState(false);
   
   const [messages, setMessages] = useState<MessageEntry[]>([]);
-  const [currentChatId, setCurrentChatId] = useState(generateChatId);
+  const [currentChatId, setCurrentChatId] = useState('');
   const [chatIdInput, setChatIdInput] = useState('');
   
   const [sourceLang, setSourceLang] = useState('en');
@@ -50,6 +50,11 @@ export default function ChatArea() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   
   const debouncedInput = useDebounce(input, 500);
+
+  useEffect(() => {
+    // Generate chat ID on client-side only to avoid hydration mismatch
+    setCurrentChatId(generateChatId());
+  }, []);
 
   useEffect(() => {
     if (!auth) {
@@ -169,7 +174,7 @@ export default function ChatArea() {
         userColor,
       });
 
-      if (db) {
+      if (db && currentChatId) {
         const messagesCollection = collection(db, `conversations/${currentChatId}/messages`);
         await addDoc(messagesCollection, {
           ...result,
@@ -273,7 +278,7 @@ export default function ChatArea() {
       />
 
       <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-8 custom-scrollbar">
-        {!isAuthReady ? (
+        {!isAuthReady || !currentChatId ? (
           <div className="flex flex-col items-center justify-center h-full text-center p-8 text-muted-foreground">
             <LoaderCircle className="animate-spin h-8 w-8 mb-4" />
             <p className="font-medium">Loading services...</p>

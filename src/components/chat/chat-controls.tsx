@@ -81,7 +81,9 @@ export default function ChatControls({
       <div className="w-full flex flex-col sm:flex-row items-stretch sm:items-end gap-2 pt-3 border-t">
         <div className="flex-1">
           <Label className="block text-xs font-medium text-primary/80">Current Conversation ID:</Label>
-          <span className="font-mono font-bold text-lg text-primary tracking-widest">{currentChatId}</span>
+          <span className="font-mono font-bold text-lg text-primary tracking-widest min-h-[28px] flex items-center">
+            {currentChatId || <LoaderCircle className="h-4 w-4 animate-spin" />}
+          </span>
         </div>
         
         <div className="flex flex-1 items-end gap-2">
@@ -95,7 +97,7 @@ export default function ChatControls({
               placeholder="Enter 8-char ID"
               className="mt-1 flex-1 font-mono tracking-widest"
               maxLength={8}
-              disabled={!isAuthReady}
+              disabled={!isAuthReady || !currentChatId}
               onKeyDown={(e) => { if (e.key === 'Enter') handleLoadConversation(); }}
             />
           </div>
