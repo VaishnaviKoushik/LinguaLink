@@ -5,7 +5,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Languages, LoaderCircle } from 'lucide-react';
+import { Languages, LoaderCircle, PlusCircle } from 'lucide-react';
 import { LANGUAGES, CONTEXTS } from '@/lib/constants';
 
 type ChatControlsProps = {
@@ -19,6 +19,7 @@ type ChatControlsProps = {
   chatIdInput: string;
   setChatIdInput: (value: string) => void;
   handleLoadConversation: () => void;
+  handleNewConversation: () => void;
   isAuthReady: boolean;
   isDetectingLang: boolean;
 };
@@ -26,7 +27,7 @@ type ChatControlsProps = {
 export default function ChatControls({
   context, setContext, sourceLang, targetLang, setTargetLang,
   isLoading, currentChatId, chatIdInput, setChatIdInput,
-  handleLoadConversation, isAuthReady, isDetectingLang
+  handleLoadConversation, handleNewConversation, isAuthReady, isDetectingLang
 }: ChatControlsProps) {
 
   const sourceLangName = LANGUAGES.find(l => l.code === sourceLang)?.name || 'Auto-detect';
@@ -82,7 +83,7 @@ export default function ChatControls({
         <div className="flex-1">
           <Label className="block text-xs font-medium text-primary/80">Current Conversation ID:</Label>
           <span className="font-mono font-bold text-lg text-primary tracking-widest min-h-[28px] flex items-center">
-            {currentChatId || <LoaderCircle className="h-4 w-4 animate-spin" />}
+            {currentChatId ? currentChatId : <LoaderCircle className="h-4 w-4 animate-spin" />}
           </span>
         </div>
         
@@ -106,6 +107,14 @@ export default function ChatControls({
             disabled={!chatIdInput.trim() || chatIdInput.trim() === currentChatId || !isAuthReady}
           >
             Join
+          </Button>
+          <Button
+            onClick={handleNewConversation}
+            disabled={!isAuthReady}
+            variant="outline"
+          >
+            <PlusCircle className="mr-2 h-4 w-4" />
+            New
           </Button>
         </div>
       </div>

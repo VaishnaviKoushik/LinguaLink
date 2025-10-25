@@ -53,7 +53,7 @@ export default function ChatArea() {
 
   useEffect(() => {
     // Generate chat ID on client-side only to avoid hydration mismatch
-    if (!currentChatId) {
+    if (typeof window !== 'undefined' && !currentChatId) {
         setCurrentChatId(generateChatId());
     }
   }, []);
@@ -269,6 +269,12 @@ export default function ChatArea() {
         });
     }
   };
+
+  const handleNewConversation = () => {
+    setCurrentChatId(generateChatId());
+    setMessages([]);
+    setChatIdInput('');
+  };
   
   const sourceLangConfig = LANGUAGES.find(l => l.code === sourceLang);
   const targetLangConfig = LANGUAGES.find(l => l.code === targetLang);
@@ -288,6 +294,7 @@ export default function ChatArea() {
         chatIdInput={chatIdInput}
         setChatIdInput={setChatIdInput}
         handleLoadConversation={handleLoadConversation}
+        handleNewConversation={handleNewConversation}
         isAuthReady={isAuthReady}
         isDetectingLang={isDetectingLang}
       />
