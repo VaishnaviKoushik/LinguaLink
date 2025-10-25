@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { signInAnonymously } from 'firebase/auth';
-import { collection, doc, query, orderBy, onSnapshot, addDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { collection, doc, query, orderBy, onSnapshot, addDoc, serverTimestamp, setDoc, getDoc } from 'firebase/firestore';
 import { auth, db } from '@/lib/firebase';
 import { translateMessageWithContext, type TranslateMessageWithContextOutput } from '@/ai/flows/translate-message-with-context';
 import { readAloud } from '@/ai/flows/read-aloud-translation';
@@ -53,7 +53,9 @@ export default function ChatArea() {
 
   useEffect(() => {
     // Generate chat ID on client-side only to avoid hydration mismatch
-    setCurrentChatId(generateChatId());
+    if (!currentChatId) {
+        setCurrentChatId(generateChatId());
+    }
   }, []);
 
   useEffect(() => {
@@ -95,9 +97,22 @@ export default function ChatArea() {
     if (!db || !isAuthReady || !currentChatId) return;
 
     const conversationDocRef = doc(db, `conversations/${currentChatId}`);
+
+    // Fetch conversation settings when ID changes
+    getDoc(conversationDocRef).then(docSnap => {
+        if (docSnap.exists()) {
+            const data = docSnap.data();
+            if (data.sourceLang) setSourceLang(data.sourceLang);
+            if (data.targetLang) setTargetLang(data.targetLang);
+            if (data.context) setContext(data.context);
+        }
+    }).catch(err => console.error("Failed to get conversation doc:", err));
+
+    // Update conversation settings in Firestore
     setDoc(conversationDocRef, { 
       chatId: currentChatId, 
       createdAt: serverTimestamp(),
+      sourceLang,
       targetLang,
       context,
     }, { merge: true }).catch(err => console.error("Failed to set conversation doc:", err));
@@ -121,7 +136,7 @@ export default function ChatArea() {
     });
 
     return () => unsubscribe();
-  }, [db, isAuthReady, currentChatId, targetLang, context, toast]);
+  }, [db, isAuthReady, currentChatId, sourceLang, targetLang, context, toast]);
 
   useEffect(() => {
     conversationEndRef.current?.scrollIntoView({ behavior: 'smooth' });
