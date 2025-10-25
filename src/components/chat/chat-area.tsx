@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { signInAnonymously } from 'firebase/auth';
 import { collection, doc, query, orderBy, onSnapshot, addDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { auth, db } from '@/lib/firebase';
 import { translateMessageWithContext, type TranslateMessageWithContextOutput } from '@/ai/flows/translate-message-with-context';
 import { readAloud } from '@/ai/flows/read-aloud-translation';
+import { detectLanguage } from '@/ai/flows/detect-language';
 import { useToast } from "@/hooks/use-toast";
 import { generateChatId, getUserColor } from '@/lib/utils';
 import { LANGUAGES, CONTEXTS } from '@/lib/constants';
@@ -14,6 +15,7 @@ import ChatControls from './chat-controls';
 import ChatMessage from './chat-message';
 import ChatMessageInput from './chat-message-input';
 import { LoaderCircle, MessagesSquare } from 'lucide-react';
+import { useDebounce } from '@/hooks/use-debounce';
 
 export type MessageEntry = {
   id: string;
@@ -41,10 +43,13 @@ export default function ChatArea() {
   const [input, setInput] = useState('');
   
   const [isLoading, setIsLoading] = useState(false);
+  const [isDetectingLang, setIsDetectingLang] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState<string | null>(null);
 
   const conversationEndRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  
+  const debouncedInput = useDebounce(input, 500);
 
   useEffect(() => {
     if (!auth) {
@@ -88,7 +93,6 @@ export default function ChatArea() {
     setDoc(conversationDocRef, { 
       chatId: currentChatId, 
       createdAt: serverTimestamp(),
-      sourceLang,
       targetLang,
       context,
     }, { merge: true }).catch(err => console.error("Failed to set conversation doc:", err));
@@ -112,12 +116,41 @@ export default function ChatArea() {
     });
 
     return () => unsubscribe();
-  }, [db, isAuthReady, currentChatId, sourceLang, targetLang, context, toast]);
+  }, [db, isAuthReady, currentChatId, targetLang, context, toast]);
 
   useEffect(() => {
     conversationEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
-  
+
+  const handleDetectLanguage = useCallback(async () => {
+    if (!debouncedInput || debouncedInput.length < 3) {
+      setIsDetectingLang(false);
+      return;
+    }
+    
+    setIsDetectingLang(true);
+    try {
+      const { langCode } = await detectLanguage(debouncedInput);
+      const isSupported = LANGUAGES.some(l => l.code === langCode);
+      if (isSupported && langCode !== sourceLang) {
+        setSourceLang(langCode);
+        if (langCode === targetLang) {
+            // Swap if detected lang is same as target
+            const currentSource = sourceLang;
+            setTargetLang(currentSource);
+        }
+      }
+    } catch (error) {
+      console.error('Language detection failed:', error);
+    } finally {
+      setIsDetectingLang(false);
+    }
+  }, [debouncedInput, sourceLang, targetLang]);
+
+  useEffect(() => {
+    handleDetectLanguage();
+  }, [handleDetectLanguage]);
+
   const handleTranslate = async () => {
     const trimmedInput = input.trim();
     if (!trimmedInput || isLoading || !userId) return;
@@ -202,11 +235,6 @@ export default function ChatArea() {
     }
   };
 
-  const handleLanguageSwap = () => {
-    setSourceLang(targetLang);
-    setTargetLang(sourceLang);
-  };
-
   const handleLoadConversation = () => {
     const trimmedId = chatIdInput.trim().toUpperCase();
     if (trimmedId && trimmedId.length === 8 && trimmedId !== currentChatId) {
@@ -233,16 +261,15 @@ export default function ChatArea() {
         context={context}
         setContext={setContext}
         sourceLang={sourceLang}
-        setSourceLang={setSourceLang}
         targetLang={targetLang}
         setTargetLang={setTargetLang}
         isLoading={isLoading}
-        handleLanguageSwap={handleLanguageSwap}
         currentChatId={currentChatId}
         chatIdInput={chatIdInput}
         setChatIdInput={setChatIdInput}
         handleLoadConversation={handleLoadConversation}
         isAuthReady={isAuthReady}
+        isDetectingLang={isDetectingLang}
       />
 
       <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-8 custom-scrollbar">
@@ -257,7 +284,7 @@ export default function ChatArea() {
             <MessagesSquare className="w-12 h-12 mb-4" />
             <p className="text-lg font-medium">Start the Conversation</p>
             <p className="text-sm max-w-sm">
-              Type a message below to begin translating, or join an existing chat using an 8-character ID.
+              Type a message below to begin translating. The source language will be detected automatically.
             </p>
           </div>
         ) : (

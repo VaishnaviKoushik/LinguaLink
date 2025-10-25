@@ -10,13 +10,7 @@
 
 import {ai} from '@/ai/genkit';
 import {z} from 'genkit';
-
-const CONTEXTS = [
-  { code: 'general', name: 'General Community', prompt: 'Maintain a professional, clear, and empathetic tone.' },
-  { code: 'medical', name: 'Medical Consultation', prompt: 'Maintain a formal, precise, and neutral tone, ensuring medical terms are accurately translated.' },
-  { code: 'legal', name: 'Legal/Government', prompt: 'Maintain a highly formal, objective, and accurate tone, avoiding colloquialisms.' },
-  { code: 'education', name: 'Parent-Teacher', prompt: 'Maintain a supportive, encouraging, and clear tone, focusing on collaboration.' },
-];
+import {LANGUAGES, CONTEXTS} from '@/lib/constants';
 
 const TranslateMessageWithContextInputSchema = z.object({
   text: z.string().describe('The text to translate.'),
@@ -52,9 +46,9 @@ The user's unique identifier is {{{userId}}} and their associated color is {{{us
 
 Context: {{#with (lookup CONTEXTS context)}}
   {{this.prompt}}
-  {{/with}}
+{{/with}}
 
-Original Text: {{{text}}}`, 
+Original Text: {{{text}}}`,
   
   templateHelpers: {
     lookup: (obj: any, field: string) => {
@@ -62,6 +56,7 @@ Original Text: {{{text}}}`,
       return obj.find((item: any) => item.code === field);
     },
     CONTEXTS,
+    LANGUAGES,
   },
 });
 

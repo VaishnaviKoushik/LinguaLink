@@ -25,6 +25,8 @@ export default function ChatMessageInput({
       handleTranslate();
     }
   };
+  
+  const placeholderText = `Enter message (auto-detects from ${sourceLangName}) (Context: ${contextName})`;
 
   return (
     <div className="p-4 bg-background border-t">
@@ -33,7 +35,7 @@ export default function ChatMessageInput({
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder={`Enter message in ${sourceLangName} (Context: ${contextName})`}
+          placeholder={placeholderText}
           rows={3}
           className="w-full p-3 pr-28 border rounded-lg focus-visible:ring-2 focus-visible:ring-ring resize-none"
           disabled={isLoading || !isAuthReady}

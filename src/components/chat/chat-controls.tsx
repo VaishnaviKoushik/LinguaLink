@@ -5,30 +5,31 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ArrowRightLeft } from 'lucide-react';
+import { Languages, LoaderCircle } from 'lucide-react';
 import { LANGUAGES, CONTEXTS } from '@/lib/constants';
 
 type ChatControlsProps = {
   context: string;
   setContext: (value: string) => void;
   sourceLang: string;
-  setSourceLang: (value: string) => void;
   targetLang: string;
   setTargetLang: (value: string) => void;
   isLoading: boolean;
-  handleLanguageSwap: () => void;
   currentChatId: string;
   chatIdInput: string;
   setChatIdInput: (value: string) => void;
   handleLoadConversation: () => void;
   isAuthReady: boolean;
+  isDetectingLang: boolean;
 };
 
 export default function ChatControls({
-  context, setContext, sourceLang, setSourceLang, targetLang, setTargetLang,
-  isLoading, handleLanguageSwap, currentChatId, chatIdInput, setChatIdInput,
-  handleLoadConversation, isAuthReady
+  context, setContext, sourceLang, targetLang, setTargetLang,
+  isLoading, currentChatId, chatIdInput, setChatIdInput,
+  handleLoadConversation, isAuthReady, isDetectingLang
 }: ChatControlsProps) {
+
+  const sourceLangName = LANGUAGES.find(l => l.code === sourceLang)?.name || 'Auto-detect';
 
   return (
     <div className="p-4 bg-secondary/30 border-b">
@@ -51,28 +52,15 @@ export default function ChatControls({
         <div className="sm:col-span-2 flex items-end gap-2">
             <div className="flex-1">
                 <Label htmlFor="source-lang-select" className="text-xs font-medium text-muted-foreground">Source</Label>
-                <Select value={sourceLang} onValueChange={setSourceLang} disabled={isLoading}>
-                    <SelectTrigger id="source-lang-select" className="mt-1 w-full">
-                        <SelectValue placeholder="Select language" />
-                    </SelectTrigger>
-                    <SelectContent>
-                        {LANGUAGES.map(lang => (
-                        <SelectItem key={lang.code} value={lang.code}>{lang.name}</SelectItem>
-                        ))}
-                    </SelectContent>
-                </Select>
+                <div id="source-lang-select" className="mt-1 flex items-center justify-between h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
+                  <span>{sourceLangName}</span>
+                  {isDetectingLang ? (
+                    <LoaderCircle className="h-4 w-4 animate-spin text-muted-foreground" />
+                  ) : (
+                    <Languages className="h-4 w-4 text-muted-foreground" />
+                  )}
+                </div>
             </div>
-
-            <Button
-                onClick={handleLanguageSwap}
-                disabled={isLoading}
-                variant="ghost"
-                size="icon"
-                className="shrink-0 text-muted-foreground hover:text-primary"
-                aria-label="Swap Languages"
-            >
-                <ArrowRightLeft className="h-5 w-5" />
-            </Button>
 
             <div className="flex-1">
                 <Label htmlFor="target-lang-select" className="text-xs font-medium text-muted-foreground">Target</Label>
@@ -82,7 +70,7 @@ export default function ChatControls({
                     </SelectTrigger>
                     <SelectContent>
                         {LANGUAGES.map(lang => (
-                        <SelectItem key={lang.code} value={lang.code}>{lang.name}</SelectItem>
+                        <SelectItem key={lang.code} value={lang.code} disabled={lang.code === sourceLang}>{lang.name}</SelectItem>
                         ))}
                     </SelectContent>
                 </Select>
