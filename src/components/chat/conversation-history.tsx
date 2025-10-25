@@ -22,6 +22,7 @@ export default function ConversationHistory() {
   const [currentChatId, setCurrentChatId] = useState('');
 
   useEffect(() => {
+    if (!auth) return;
     const unsubscribe = auth.onAuthStateChanged(user => {
       if (user) {
         setUserId(user.uid);
@@ -132,3 +133,5 @@ export default function ConversationHistory() {
     </div>
   );
 }
+
+    
