@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { signInAnonymously } from 'firebase/auth';
-import { collection, doc, query, orderBy, onSnapshot, addDoc, serverTimestamp, setDoc, getDoc, Timestamp } from 'firebase/firestore';
+import { collection, doc, query, orderBy, onSnapshot, addDoc, serverTimestamp, setDoc, getDoc, Timestamp, updateDoc } from 'firebase/firestore';
 import { auth, db } from '@/lib/firebase';
 import { translateMessageWithContext, type TranslateMessageWithContextOutput } from '@/ai/flows/translate-message-with-context';
 import { readAloud } from '@/ai/flows/read-aloud-translation';
@@ -26,6 +26,7 @@ export type MessageEntry = {
   targetLang: string;
   userId: string;
   timestamp: any;
+  isCorrected?: boolean;
 };
 
 export default function ChatArea() {
@@ -256,6 +257,36 @@ export default function ChatArea() {
     }
   };
 
+  const handleCorrection = async (messageId: string, correctedText: string) => {
+    if (!db || !currentChatId) {
+      // Handle local/offline mode
+      setMessages(prev => prev.map(msg => 
+        msg.id === messageId ? { ...msg, targetText: correctedText, isCorrected: true } : msg
+      ));
+      toast({ title: "Correction Saved (Locally)" });
+      return;
+    }
+
+    try {
+      const messageRef = doc(db, `conversations/${currentChatId}/messages/${messageId}`);
+      await updateDoc(messageRef, {
+        targetText: correctedText,
+        isCorrected: true,
+      });
+      toast({
+        title: "Correction Saved",
+        description: "The translation has been updated.",
+      });
+    } catch (error) {
+      console.error("Error saving correction:", error);
+      toast({
+        title: "Update Error",
+        description: "Could not save the correction. Please try again.",
+        variant: "destructive",
+      });
+    }
+  };
+
   const handleLoadConversation = () => {
     const trimmedId = chatIdInput.trim().toUpperCase();
     if (trimmedId && trimmedId.length === 8 && trimmedId !== currentChatId) {
@@ -313,7 +344,7 @@ export default function ChatArea() {
 *   **${sourceLangName} (Original):**
     > ${msg.sourceText.replace(/\n/g, '\n> ')}
 
-*   **${targetLangName} (Translated):**
+*   **${targetLangName} (Translated${msg.isCorrected ? ' - Corrected' : ''}):**
     > ${msg.targetText.replace(/\n/g, '\n> ')}
 
 ---
@@ -378,6 +409,7 @@ export default function ChatArea() {
               key={entry.id}
               entry={entry}
               onReadAloud={handleReadAloud}
+              onCorrect={handleCorrection}
               isSpeaking={isSpeaking === entry.id}
               currentUserId={userId}
             />
