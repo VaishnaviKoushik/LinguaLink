@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { signInAnonymously } from 'firebase/auth';
-import { collection, doc, query, orderBy, onSnapshot, addDoc, serverTimestamp, setDoc, getDoc, Timestamp, updateDoc } from 'firebase/firestore';
+import { collection, doc, query, orderBy, onSnapshot, addDoc, serverTimestamp, setDoc, getDoc, Timestamp, updateDoc, writeBatch } from 'firebase/firestore';
 import { auth, db } from '@/lib/firebase';
 import { translateMessageWithContext, type TranslateMessageWithContextOutput } from '@/ai/flows/translate-message-with-context';
 import { readAloud } from '@/ai/flows/read-aloud-translation';
@@ -14,9 +14,10 @@ import ChatHeader from './chat-header';
 import ChatControls from './chat-controls';
 import ChatMessage from './chat-message';
 import ChatMessageInput from './chat-message-input';
-import { LoaderCircle, MessagesSquare } from 'lucide-react';
+import { LoaderCircle, MessagesSquare, SidebarOpen } from 'lucide-react';
 import { useDebounce } from '@/hooks/use-debounce';
 import { format } from 'date-fns';
+import { useSidebar } from '../ui/sidebar';
 
 export type MessageEntry = {
   id: string;
@@ -31,6 +32,7 @@ export type MessageEntry = {
 
 export default function ChatArea() {
   const { toast } = useToast();
+  const { setOpenMobile } = useSidebar();
   
   const [userId, setUserId] = useState<string | null>(null);
   const [isAuthReady, setIsAuthReady] = useState(false);
@@ -54,9 +56,24 @@ export default function ChatArea() {
   const debouncedInput = useDebounce(input, 500);
 
   useEffect(() => {
-    // Generate chat ID on client-side only to avoid hydration mismatch
-    if (typeof window !== 'undefined' && !currentChatId) {
-        setCurrentChatId(generateChatId());
+    const urlChatId = new URLSearchParams(window.location.search).get('chatId');
+    if (urlChatId) {
+      setCurrentChatId(urlChatId);
+    } else if (typeof window !== 'undefined' && !currentChatId) {
+        handleNewConversation(false); // Don't replace state on initial load
+    }
+  }, []);
+
+  const storeConversationForUser = useCallback(async (uid: string, chatId: string) => {
+    if (!db || !uid || !chatId) return;
+    try {
+      const userChatRef = doc(db, `users/${uid}/conversations`, chatId);
+      await setDoc(userChatRef, { 
+        id: chatId, 
+        lastAccessed: serverTimestamp() 
+      }, { merge: true });
+    } catch (error) {
+      console.error("Failed to store conversation for user:", error);
     }
   }, []);
 
@@ -76,6 +93,9 @@ export default function ChatArea() {
     const unsubscribe = auth.onAuthStateChanged(async (user) => {
       if (user) {
         setUserId(user.uid);
+        if (currentChatId) {
+          storeConversationForUser(user.uid, currentChatId);
+        }
       } else {
         try {
           const userCredential = await signInAnonymously(auth);
@@ -93,14 +113,14 @@ export default function ChatArea() {
     });
 
     return () => unsubscribe();
-  }, [toast]);
+  }, [toast, currentChatId, storeConversationForUser]);
+
 
   useEffect(() => {
     if (!db || !isAuthReady || !currentChatId) return;
 
     const conversationDocRef = doc(db, `conversations/${currentChatId}`);
 
-    // Fetch conversation settings when ID changes
     getDoc(conversationDocRef).then(docSnap => {
         if (docSnap.exists()) {
             const data = docSnap.data();
@@ -109,15 +129,6 @@ export default function ChatArea() {
             if (data.context) setContext(data.context);
         }
     }).catch(err => console.error("Failed to get conversation doc:", err));
-
-    // Update conversation settings in Firestore
-    setDoc(conversationDocRef, { 
-      chatId: currentChatId, 
-      createdAt: serverTimestamp(),
-      sourceLang,
-      targetLang,
-      context,
-    }, { merge: true }).catch(err => console.error("Failed to set conversation doc:", err));
 
     const messagesCollection = collection(db, `conversations/${currentChatId}/messages`);
     const q = query(messagesCollection, orderBy('timestamp', 'asc'));
@@ -138,7 +149,27 @@ export default function ChatArea() {
     });
 
     return () => unsubscribe();
-  }, [db, isAuthReady, currentChatId, sourceLang, targetLang, context, toast]);
+  }, [db, isAuthReady, currentChatId, toast]);
+
+  useEffect(() => {
+    if (!db || !currentChatId) return;
+    const conversationDocRef = doc(db, `conversations/${currentChatId}`);
+    const settings = { sourceLang, targetLang, context };
+    
+    getDoc(conversationDocRef).then(docSnap => {
+      if (!docSnap.exists() || 
+          docSnap.data().sourceLang !== sourceLang ||
+          docSnap.data().targetLang !== targetLang ||
+          docSnap.data().context !== context) {
+            setDoc(conversationDocRef, {
+              chatId: currentChatId,
+              createdAt: serverTimestamp(),
+              ...settings,
+            }, { merge: true }).catch(err => console.error("Failed to set conversation doc:", err));
+      }
+    });
+
+  }, [db, currentChatId, sourceLang, targetLang, context]);
 
   useEffect(() => {
     conversationEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -157,7 +188,6 @@ export default function ChatArea() {
       if (isSupported && langCode !== sourceLang) {
         setSourceLang(langCode);
         if (langCode === targetLang) {
-            // Swap if detected lang is same as target
             const currentSource = sourceLang;
             setTargetLang(currentSource);
         }
@@ -192,16 +222,25 @@ export default function ChatArea() {
       });
 
       if (db && currentChatId) {
-        const messagesCollection = collection(db, `conversations/${currentChatId}/messages`);
-        await addDoc(messagesCollection, {
+        const batch = writeBatch(db);
+        const messagesCollectionRef = collection(db, `conversations/${currentChatId}/messages`);
+        batch.add(messagesCollectionRef, {
           ...result,
           timestamp: serverTimestamp(),
           sourceLang,
           targetLang,
           userId,
         });
+
+        const conversationRef = doc(db, `conversations/${currentChatId}`);
+        batch.update(conversationRef, { lastMessage: serverTimestamp() });
+        
+        const userConversationRef = doc(db, `users/${userId}/conversations/${currentChatId}`);
+        batch.update(userConversationRef, { lastAccessed: serverTimestamp() });
+        
+        await batch.commit();
+
       } else {
-        // Handle local/offline mode
         const localMessage: MessageEntry = {
           id: new Date().toISOString(),
           ...result,
@@ -259,7 +298,6 @@ export default function ChatArea() {
 
   const handleCorrection = async (messageId: string, correctedText: string) => {
     if (!db || !currentChatId) {
-      // Handle local/offline mode
       setMessages(prev => prev.map(msg => 
         msg.id === messageId ? { ...msg, targetText: correctedText, isCorrected: true } : msg
       ));
@@ -287,12 +325,15 @@ export default function ChatArea() {
     }
   };
 
-  const handleLoadConversation = () => {
-    const trimmedId = chatIdInput.trim().toUpperCase();
+  const loadConversation = (chatId: string) => {
+    const trimmedId = chatId.trim().toUpperCase();
     if (trimmedId && trimmedId.length === 8 && trimmedId !== currentChatId) {
+      const newUrl = `${window.location.pathname}?chatId=${trimmedId}`;
+      window.history.pushState({ path: newUrl }, '', newUrl);
       setCurrentChatId(trimmedId);
       setMessages([]);
       setChatIdInput('');
+      if(userId) storeConversationForUser(userId, trimmedId);
     } else if (trimmedId.length !== 8) {
         toast({
             title: "Invalid ID",
@@ -302,10 +343,20 @@ export default function ChatArea() {
     }
   };
 
-  const handleNewConversation = () => {
-    setCurrentChatId(generateChatId());
+  const handleLoadConversation = () => {
+    loadConversation(chatIdInput);
+  };
+
+  const handleNewConversation = (replaceState = true) => {
+    const newChatId = generateChatId();
+    if(replaceState) {
+      const newUrl = `${window.location.pathname}?chatId=${newChatId}`;
+      window.history.pushState({ path: newUrl }, '', newUrl);
+    }
+    setCurrentChatId(newChatId);
     setMessages([]);
     setChatIdInput('');
+    if(userId) storeConversationForUser(userId, newChatId);
   };
 
   const handleExportTranscript = () => {
@@ -369,7 +420,7 @@ export default function ChatArea() {
   const contextConfig = CONTEXTS.find(c => c.code === context);
 
   return (
-    <div className="w-full max-w-4xl bg-card rounded-2xl shadow-2xl shadow-primary/10 border overflow-hidden flex flex-col h-[calc(100vh-2rem)]">
+    <div className="w-full max-w-4xl bg-card rounded-2xl shadow-2xl shadow-primary/10 border overflow-hidden flex flex-col h-full">
       <ChatHeader />
       <ChatControls 
         context={context}
@@ -397,10 +448,13 @@ export default function ChatArea() {
           </div>
         ) : messages.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full text-center p-8 text-muted-foreground">
+            <button onClick={() => setOpenMobile(true)} className="md:hidden absolute top-20 left-4 text-muted-foreground">
+              <SidebarOpen className="h-6 w-6" />
+            </button>
             <MessagesSquare className="w-12 h-12 mb-4" />
-            <p className="text-lg font-medium">Start the Conversation</p>
+            <p className="text-lg font-medium">Start or select a conversation</p>
             <p className="text-sm max-w-sm">
-              Type a message below to begin translating. The source language will be detected automatically.
+              Use the sidebar to view your history, or type a message below to begin a new chat.
             </p>
           </div>
         ) : (
