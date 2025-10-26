@@ -1,3 +1,4 @@
+
 "use client";
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
@@ -29,6 +30,8 @@ export type MessageEntry = {
   timestamp: any;
   isCorrected?: boolean;
 };
+
+const LOCAL_STORAGE_PREFIX = 'linguallink_';
 
 export default function ChatArea() {
   const { toast } = useToast();
@@ -88,16 +91,24 @@ export default function ChatArea() {
 
   useEffect(() => {
     if (!auth) {
-      console.warn("Firebase is not configured. Chat history will not be saved.");
       toast({
         title: "Offline Mode",
-        description: "Firebase is not configured. Your chat will not be saved.",
-        variant: "destructive"
+        description: "Chat history is saved locally to your browser.",
       });
-      setIsAuthReady(true);
-      if (!userId) {
-        setUserId('local-user-' + Math.random().toString(36).substring(2, 8));
+      
+      const localUserId = localStorage.getItem(`${LOCAL_STORAGE_PREFIX}userId`) || 'local-user-' + Math.random().toString(36).substring(2, 8);
+      if (!localStorage.getItem(`${LOCAL_STORAGE_PREFIX}userId`)) {
+        localStorage.setItem(`${LOCAL_STORAGE_PREFIX}userId`, localUserId);
       }
+      setUserId(localUserId);
+      
+      if (currentChatId) {
+          const savedMessages = localStorage.getItem(`${LOCAL_STORAGE_PREFIX}chat_${currentChatId}`);
+          if (savedMessages) {
+              setMessages(JSON.parse(savedMessages));
+          }
+      }
+      setIsAuthReady(true);
       return;
     }
 
@@ -267,12 +278,16 @@ export default function ChatArea() {
         const localMessage: MessageEntry = {
           id: new Date().toISOString(),
           ...result,
-          timestamp: new Date(),
+          timestamp: new Date().toISOString(),
           sourceLang,
           targetLang,
           userId,
         };
-        setMessages(prev => [...prev, localMessage]);
+        const updatedMessages = [...messages, localMessage];
+        setMessages(updatedMessages);
+        if (currentChatId) {
+            localStorage.setItem(`${LOCAL_STORAGE_PREFIX}chat_${currentChatId}`, JSON.stringify(updatedMessages));
+        }
       }
     } catch (error) {
       console.error("Error during translation:", error);
@@ -321,9 +336,13 @@ export default function ChatArea() {
 
   const handleCorrection = async (messageId: string, correctedText: string) => {
     if (!db || !currentChatId) {
-      setMessages(prev => prev.map(msg => 
+      const updatedMessages = messages.map(msg => 
         msg.id === messageId ? { ...msg, targetText: correctedText, isCorrected: true } : msg
-      ));
+      );
+      setMessages(updatedMessages);
+      if (currentChatId) {
+        localStorage.setItem(`${LOCAL_STORAGE_PREFIX}chat_${currentChatId}`, JSON.stringify(updatedMessages));
+      }
       toast({ title: "Correction Saved (Locally)" });
       return;
     }
@@ -511,3 +530,5 @@ export default function ChatArea() {
     </div>
   );
 }
+
+    
