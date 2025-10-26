@@ -77,7 +77,21 @@ export default function ChatArea() {
   }, [handlePopState]);
 
   const storeConversationForUser = useCallback(async (uid: string, chatId: string) => {
-    if (!db || !uid || !chatId) return;
+    if (!db || !uid || !chatId) {
+      // Offline mode
+      const historyKey = `${LOCAL_STORAGE_PREFIX}history`;
+      const history = JSON.parse(localStorage.getItem(historyKey) || '[]');
+      const existingConvo = history.find((c: any) => c.id === chatId);
+      if (!existingConvo) {
+        history.unshift({ id: chatId, lastAccessed: new Date().toISOString() });
+        localStorage.setItem(historyKey, JSON.stringify(history));
+      } else {
+        existingConvo.lastAccessed = new Date().toISOString();
+        history.sort((a: any, b: any) => new Date(b.lastAccessed).getTime() - new Date(a.lastAccessed).getTime());
+        localStorage.setItem(historyKey, JSON.stringify(history));
+      }
+      return;
+    }
     try {
       const userChatRef = doc(db, `users/${uid}/conversations`, chatId);
       await setDoc(userChatRef, { 
@@ -101,13 +115,6 @@ export default function ChatArea() {
         localStorage.setItem(`${LOCAL_STORAGE_PREFIX}userId`, localUserId);
       }
       setUserId(localUserId);
-      
-      if (currentChatId) {
-          const savedMessages = localStorage.getItem(`${LOCAL_STORAGE_PREFIX}chat_${currentChatId}`);
-          if (savedMessages) {
-              setMessages(JSON.parse(savedMessages));
-          }
-      }
       setIsAuthReady(true);
       return;
     }
@@ -115,9 +122,6 @@ export default function ChatArea() {
     const unsubscribe = auth.onAuthStateChanged(async (user) => {
       if (user) {
         setUserId(user.uid);
-        if (currentChatId) {
-          storeConversationForUser(user.uid, currentChatId);
-        }
       } else {
         try {
           const userCredential = await signInAnonymously(auth);
@@ -135,12 +139,36 @@ export default function ChatArea() {
     });
 
     return () => unsubscribe();
-  }, [toast, currentChatId, storeConversationForUser, auth, userId]);
-
+  }, [toast, auth]);
 
   useEffect(() => {
-    if (!db || !isAuthReady || !currentChatId) return;
+    if (userId && currentChatId) {
+      storeConversationForUser(userId, currentChatId);
+    }
+  }, [userId, currentChatId, storeConversationForUser]);
 
+  useEffect(() => {
+    if (!isAuthReady || !currentChatId) return;
+
+    if (!db) {
+        // Offline mode
+        const savedMessages = localStorage.getItem(`${LOCAL_STORAGE_PREFIX}chat_${currentChatId}`);
+        if (savedMessages) {
+            setMessages(JSON.parse(savedMessages));
+        } else {
+            setMessages([]);
+        }
+        
+        const conversationSettings = localStorage.getItem(`${LOCAL_STORAGE_PREFIX}settings_${currentChatId}`);
+        if (conversationSettings) {
+            const { sourceLang, targetLang, context } = JSON.parse(conversationSettings);
+            if (sourceLang) setSourceLang(sourceLang);
+            if (targetLang) setTargetLang(targetLang);
+            if (context) setContext(context);
+        }
+        return;
+    }
+    
     const conversationDocRef = doc(db, `conversations/${currentChatId}`);
 
     getDoc(conversationDocRef).then(docSnap => {
@@ -174,9 +202,16 @@ export default function ChatArea() {
   }, [db, isAuthReady, currentChatId, toast]);
 
   useEffect(() => {
-    if (!db || !currentChatId) return;
-    const conversationDocRef = doc(db, `conversations/${currentChatId}`);
+    if (!currentChatId) return;
     const settings = { sourceLang, targetLang, context };
+    
+    if (!db) {
+      // Offline mode
+      localStorage.setItem(`${LOCAL_STORAGE_PREFIX}settings_${currentChatId}`, JSON.stringify(settings));
+      return;
+    }
+
+    const conversationDocRef = doc(db, `conversations/${currentChatId}`);
     
     // Check if doc exists to avoid creating a doc on every language change before a message is sent
     getDoc(conversationDocRef).then(docSnap => {
@@ -287,6 +322,14 @@ export default function ChatArea() {
         setMessages(updatedMessages);
         if (currentChatId) {
             localStorage.setItem(`${LOCAL_STORAGE_PREFIX}chat_${currentChatId}`, JSON.stringify(updatedMessages));
+             // Update last message timestamp in local history
+            const historyKey = `${LOCAL_STORAGE_PREFIX}history`;
+            const history = JSON.parse(localStorage.getItem(historyKey) || '[]');
+            const convo = history.find((c: any) => c.id === currentChatId);
+            if (convo) {
+                convo.lastMessage = new Date().toISOString();
+                localStorage.setItem(historyKey, JSON.stringify(history));
+            }
         }
       }
     } catch (error) {

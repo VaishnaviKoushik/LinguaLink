@@ -1,3 +1,4 @@
+
 "use client";
 
 import React, { useState, useEffect } from 'react';
@@ -8,10 +9,12 @@ import { Skeleton } from '../ui/skeleton';
 import { Bot, MessageSquareText } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 
+const LOCAL_STORAGE_PREFIX = 'linguallink_';
+
 type ConversationMeta = {
   id: string;
-  lastAccessed: Timestamp;
-  lastMessage?: Timestamp;
+  lastAccessed: Timestamp | string;
+  lastMessage?: Timestamp | string;
 };
 
 export default function ConversationHistory() {
@@ -22,23 +25,55 @@ export default function ConversationHistory() {
   const [currentChatId, setCurrentChatId] = useState('');
 
   useEffect(() => {
-    if (!auth) return;
+    if (!auth) {
+      setLoading(false);
+      return;
+    }
     const unsubscribe = auth.onAuthStateChanged(user => {
       if (user) {
         setUserId(user.uid);
       } else {
         setUserId(null);
+        setConversations([]);
       }
+      setLoading(false);
     });
     return () => unsubscribe();
-  }, []);
+  }, [auth]);
+
+  useEffect(() => {
+    // This effect handles local storage updates
+    const handleStorageChange = () => {
+      if (!auth || !userId) {
+          const historyKey = `${LOCAL_STORAGE_PREFIX}history`;
+          const localHistory = JSON.parse(localStorage.getItem(historyKey) || '[]');
+          setConversations(localHistory);
+      }
+    };
+
+    window.addEventListener('storage', handleStorageChange);
+    handleStorageChange(); // Initial load
+
+    return () => window.removeEventListener('storage', handleStorageChange);
+  }, [auth, userId]);
 
   useEffect(() => {
     if (!userId || !db) {
+      if (!auth) {
+        // Offline mode: Load from local storage
+        const historyKey = `${LOCAL_STORAGE_PREFIX}history`;
+        try {
+          const localHistory = JSON.parse(localStorage.getItem(historyKey) || '[]');
+          setConversations(localHistory);
+        } catch (e) {
+          setConversations([]);
+        }
+      }
       setLoading(false);
       return;
     };
 
+    setLoading(true);
     const userConvosRef = collection(db, `users/${userId}/conversations`);
     const q = query(userConvosRef, orderBy('lastAccessed', 'desc'));
 
@@ -54,7 +89,13 @@ export default function ConversationHistory() {
         return convoData;
       });
 
-      const convos = await Promise.all(convosPromises);
+      const convos = (await Promise.all(convosPromises))
+        .sort((a, b) => {
+          const dateA = a.lastMessage instanceof Timestamp ? a.lastMessage.toMillis() : 0;
+          const dateB = b.lastMessage instanceof Timestamp ? b.lastMessage.toMillis() : 0;
+          return dateB - dateA;
+        });
+
       setConversations(convos);
       setLoading(false);
     }, (error) => {
@@ -63,7 +104,7 @@ export default function ConversationHistory() {
     });
 
     return () => unsubscribe();
-  }, [userId]);
+  }, [userId, db, auth]);
 
   useEffect(() => {
     const handlePopState = () => {
@@ -74,20 +115,36 @@ export default function ConversationHistory() {
     window.addEventListener('popstate', handlePopState);
     handlePopState(); // Initial check
 
-    return () => window.removeEventListener('popstate', handlePopState);
+    // This is a workaround to listen for custom 'popstate' events dispatched from other components
+    const handlePushState = () => handlePopState();
+    window.addEventListener('pushstate', handlePushState);
+
+
+    return () => {
+        window.removeEventListener('popstate', handlePopState);
+        window.removeEventListener('pushstate', handlePushState);
+    }
   }, []);
   
 
   const handleSelectConversation = (chatId: string) => {
     const newUrl = `${window.location.pathname}?chatId=${chatId}`;
-    window.history.pushState({ path: newUrl }, '', newUrl);
+    if (window.location.href !== new URL(newUrl, window.location.href).href) {
+        window.history.pushState({ path: newUrl }, '', newUrl);
     
-    // Manually trigger a popstate event to update components listening to URL changes
-    const popStateEvent = new PopStateEvent('popstate');
-    window.dispatchEvent(popStateEvent);
+        // Manually trigger a popstate event to update components listening to URL changes
+        const popStateEvent = new PopStateEvent('popstate', { state: { path: newUrl } });
+        window.dispatchEvent(popStateEvent);
+    }
 
     setOpenMobile(false); // Close sidebar on mobile after selection
   };
+  
+  const formatTimestamp = (ts: Timestamp | string | undefined) => {
+    if (!ts) return 'No messages yet';
+    const date = ts instanceof Timestamp ? ts.toDate() : new Date(ts);
+    return formatDistanceToNow(date, { addSuffix: true });
+  }
 
   return (
     <div className="p-2 h-full flex flex-col">
@@ -107,7 +164,13 @@ export default function ConversationHistory() {
           </div>
         ) : (
           <ul className="space-y-1">
-            {conversations.map((convo) => (
+            {conversations
+              .sort((a, b) => {
+                const dateA = a.lastMessage ? (a.lastMessage instanceof Timestamp ? a.lastMessage.toMillis() : new Date(a.lastMessage).getTime()) : (a.lastAccessed instanceof Timestamp ? a.lastAccessed.toMillis() : new Date(a.lastAccessed).getTime());
+                const dateB = b.lastMessage ? (b.lastMessage instanceof Timestamp ? b.lastMessage.toMillis() : new Date(b.lastMessage).getTime()) : (b.lastAccessed instanceof Timestamp ? b.lastAccessed.toMillis() : new Date(b.lastAccessed).getTime());
+                return dateB - dateA;
+              })
+              .map((convo) => (
               <li key={convo.id}>
                 <button
                   onClick={() => handleSelectConversation(convo.id)}
@@ -121,7 +184,7 @@ export default function ConversationHistory() {
                   <div className="flex-1 overflow-hidden">
                     <p className="font-mono text-sm truncate">{convo.id}</p>
                     <p className="text-xs text-muted-foreground">
-                        {convo.lastMessage ? formatDistanceToNow(convo.lastMessage.toDate(), { addSuffix: true }) : 'No messages yet'}
+                        {formatTimestamp(convo.lastMessage || convo.lastAccessed)}
                     </p>
                   </div>
                 </button>
