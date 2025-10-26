@@ -36,3 +36,12 @@ export const getUserColor = (id: string | null | undefined): string => {
   const index = Math.abs(hash) % colors.length;
   return colors[index];
 };
+
+export const getInitials = (name: string): string => {
+  if (!name) return 'U';
+  const parts = name.split(' ');
+  if (parts.length > 1) {
+    return parts[0][0].toUpperCase() + parts[1][0].toUpperCase();
+  }
+  return name.substring(0, 2).toUpperCase();
+}
