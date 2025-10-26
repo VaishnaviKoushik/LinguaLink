@@ -65,7 +65,7 @@ export default function ChatArea() {
         setCurrentChatId(urlChatId);
         setMessages([]); // Clear messages when chat ID changes
       }
-    } else if (!urlChatId && !currentChatId) {
+    } else if (!urlChatId) {
       handleNewConversation(false);
     }
   }, [currentChatId]);
@@ -77,19 +77,33 @@ export default function ChatArea() {
   }, [handlePopState]);
 
   const storeConversationForUser = useCallback(async (uid: string, chatId: string) => {
-    if (!db || !uid || !chatId) {
+    if (!chatId) return;
+
+    if (!db || !uid) {
       // Offline mode
       const historyKey = `${LOCAL_STORAGE_PREFIX}history`;
-      const history = JSON.parse(localStorage.getItem(historyKey) || '[]');
-      const existingConvo = history.find((c: any) => c.id === chatId);
-      if (!existingConvo) {
-        history.unshift({ id: chatId, lastAccessed: new Date().toISOString() });
-        localStorage.setItem(historyKey, JSON.stringify(history));
-      } else {
-        existingConvo.lastAccessed = new Date().toISOString();
-        history.sort((a: any, b: any) => new Date(b.lastAccessed).getTime() - new Date(a.lastAccessed).getTime());
-        localStorage.setItem(historyKey, JSON.stringify(history));
+      let history = [];
+      try {
+        history = JSON.parse(localStorage.getItem(historyKey) || '[]');
+      } catch (e) {
+        history = [];
       }
+      
+      const existingConvoIndex = history.findIndex((c: any) => c.id === chatId);
+      
+      if (existingConvoIndex > -1) {
+        // Update lastAccessed and move to top
+        const convo = history[existingConvoIndex];
+        convo.lastAccessed = new Date().toISOString();
+        history.splice(existingConvoIndex, 1);
+        history.unshift(convo);
+      } else {
+        // Add new conversation to top
+        history.unshift({ id: chatId, lastAccessed: new Date().toISOString() });
+      }
+      localStorage.setItem(historyKey, JSON.stringify(history));
+      // Manually trigger storage event to update history component
+      window.dispatchEvent(new Event('storage'));
       return;
     }
     try {
@@ -142,10 +156,10 @@ export default function ChatArea() {
   }, [toast, auth]);
 
   useEffect(() => {
-    if (userId && currentChatId) {
+    if (isAuthReady && userId && currentChatId) {
       storeConversationForUser(userId, currentChatId);
     }
-  }, [userId, currentChatId, storeConversationForUser]);
+  }, [isAuthReady, userId, currentChatId, storeConversationForUser]);
 
   useEffect(() => {
     if (!isAuthReady || !currentChatId) return;
@@ -154,17 +168,25 @@ export default function ChatArea() {
         // Offline mode
         const savedMessages = localStorage.getItem(`${LOCAL_STORAGE_PREFIX}chat_${currentChatId}`);
         if (savedMessages) {
+          try {
             setMessages(JSON.parse(savedMessages));
+          } catch(e) {
+            setMessages([]);
+          }
         } else {
             setMessages([]);
         }
         
         const conversationSettings = localStorage.getItem(`${LOCAL_STORAGE_PREFIX}settings_${currentChatId}`);
         if (conversationSettings) {
+          try {
             const { sourceLang, targetLang, context } = JSON.parse(conversationSettings);
             if (sourceLang) setSourceLang(sourceLang);
             if (targetLang) setTargetLang(targetLang);
             if (context) setContext(context);
+          } catch (e) {
+             // Use defaults if settings are corrupted
+          }
         }
         return;
     }
@@ -202,7 +224,7 @@ export default function ChatArea() {
   }, [db, isAuthReady, currentChatId, toast]);
 
   useEffect(() => {
-    if (!currentChatId) return;
+    if (!currentChatId || !isAuthReady) return;
     const settings = { sourceLang, targetLang, context };
     
     if (!db) {
@@ -224,7 +246,7 @@ export default function ChatArea() {
       }
     });
 
-  }, [db, currentChatId, sourceLang, targetLang, context]);
+  }, [db, isAuthReady, currentChatId, sourceLang, targetLang, context]);
 
   useEffect(() => {
     conversationEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -260,7 +282,7 @@ export default function ChatArea() {
 
   const handleTranslate = async () => {
     const trimmedInput = input.trim();
-    if (!trimmedInput || isLoading || !userId) return;
+    if (!trimmedInput || isLoading || !userId || !currentChatId) return;
 
     setIsLoading(true);
     setInput('');
@@ -324,11 +346,18 @@ export default function ChatArea() {
             localStorage.setItem(`${LOCAL_STORAGE_PREFIX}chat_${currentChatId}`, JSON.stringify(updatedMessages));
              // Update last message timestamp in local history
             const historyKey = `${LOCAL_STORAGE_PREFIX}history`;
-            const history = JSON.parse(localStorage.getItem(historyKey) || '[]');
+            let history = [];
+            try {
+              history = JSON.parse(localStorage.getItem(historyKey) || '[]');
+            } catch(e) {
+              history = [];
+            }
             const convo = history.find((c: any) => c.id === currentChatId);
             if (convo) {
                 convo.lastMessage = new Date().toISOString();
                 localStorage.setItem(historyKey, JSON.stringify(history));
+                // Manually trigger storage event to update history component
+                window.dispatchEvent(new Event('storage'));
             }
         }
       }
@@ -378,7 +407,8 @@ export default function ChatArea() {
   };
 
   const handleCorrection = async (messageId: string, correctedText: string) => {
-    if (!db || !currentChatId) {
+    if (!currentChatId) return;
+    if (!db) {
       const updatedMessages = messages.map(msg => 
         msg.id === messageId ? { ...msg, targetText: correctedText, isCorrected: true } : msg
       );
@@ -415,9 +445,10 @@ export default function ChatArea() {
     if (trimmedId && trimmedId.length === 8 && trimmedId !== currentChatId) {
       const newUrl = `${window.location.pathname}?chatId=${trimmedId}`;
       window.history.pushState({ path: newUrl }, '', newUrl);
-      // Let the popstate event handler handle the state update
+      
       const popStateEvent = new PopStateEvent('popstate');
       window.dispatchEvent(popStateEvent);
+
       setChatIdInput('');
     } else if (trimmedId.length !== 8) {
         toast({

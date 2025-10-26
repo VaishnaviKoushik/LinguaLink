@@ -26,6 +26,11 @@ export default function ConversationHistory() {
 
   useEffect(() => {
     if (!auth) {
+      const localUserId = localStorage.getItem(`${LOCAL_STORAGE_PREFIX}userId`) || 'local-user-' + Math.random().toString(36).substring(2, 8);
+       if (!localStorage.getItem(`${LOCAL_STORAGE_PREFIX}userId`)) {
+        localStorage.setItem(`${LOCAL_STORAGE_PREFIX}userId`, localUserId);
+      }
+      setUserId(localUserId);
       setLoading(false);
       return;
     }
@@ -44,9 +49,14 @@ export default function ConversationHistory() {
   useEffect(() => {
     // This effect handles local storage updates
     const handleStorageChange = () => {
-      if (!auth || !userId) {
+      if (!db || !userId) {
           const historyKey = `${LOCAL_STORAGE_PREFIX}history`;
-          const localHistory = JSON.parse(localStorage.getItem(historyKey) || '[]');
+          let localHistory = [];
+          try {
+            localHistory = JSON.parse(localStorage.getItem(historyKey) || '[]');
+          } catch(e) {
+            localHistory = [];
+          }
           setConversations(localHistory);
       }
     };
@@ -55,7 +65,7 @@ export default function ConversationHistory() {
     handleStorageChange(); // Initial load
 
     return () => window.removeEventListener('storage', handleStorageChange);
-  }, [auth, userId]);
+  }, [db, userId]);
 
   useEffect(() => {
     if (!userId || !db) {
@@ -167,7 +177,7 @@ export default function ConversationHistory() {
             {conversations
               .sort((a, b) => {
                 const dateA = a.lastMessage ? (a.lastMessage instanceof Timestamp ? a.lastMessage.toMillis() : new Date(a.lastMessage).getTime()) : (a.lastAccessed instanceof Timestamp ? a.lastAccessed.toMillis() : new Date(a.lastAccessed).getTime());
-                const dateB = b.lastMessage ? (b.lastMessage instanceof Timestamp ? b.lastMessage.toMillis() : new Date(b.lastMessage).getTime()) : (b.lastAccessed instanceof Timestamp ? b.lastAccessed.toMillis() : new Date(b.lastAccessed).getTime());
+                const dateB = b.lastMessage ? (b.lastMessage instanceof Timestamp ? b.lastMessage.toMillis() : new Date(b.lastMessage).getTime()) : (a.lastAccessed instanceof Timestamp ? a.lastAccessed.toMillis() : new Date(b.lastAccessed).getTime());
                 return dateB - dateA;
               })
               .map((convo) => (
